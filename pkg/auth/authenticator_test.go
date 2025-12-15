@@ -327,3 +327,112 @@ func TestAuthResult_Fields(t *testing.T) {
 	assert.Len(t, result.Access, 1)
 	assert.Nil(t, result.Error)
 }
+
+// TestAuthenticate_AdminUser tests global admin authentication
+func TestAuthenticate_AdminUser(t *testing.T) {
+	authenticator := setupTestAuthenticator(t)
+	authenticator.SetAdminCredentials("admin", "admin-secret")
+
+	ctx := context.Background()
+	result := authenticator.Authenticate(ctx, &auth.AuthRequest{
+		Username: "admin",
+		Password: "admin-secret",
+		Scope:    "repository:any-namespace/myapp:pull,push",
+	})
+
+	assert.NoError(t, result.Error)
+	assert.True(t, result.Authenticated)
+	assert.Equal(t, "admin", result.Subject)
+	require.Len(t, result.Access, 1)
+	assert.Equal(t, "any-namespace/myapp", result.Access[0].Name)
+	assert.Contains(t, result.Access[0].Actions, "pull")
+	assert.Contains(t, result.Access[0].Actions, "push")
+}
+
+// TestAuthenticate_AdminAccessAllNamespaces tests admin can access any namespace
+func TestAuthenticate_AdminAccessAllNamespaces(t *testing.T) {
+	secrets := []*corev1.Secret{
+		createSecret("ns-1", "ns-1", "pass-1"),
+		createSecret("ns-2", "ns-2", "pass-2"),
+	}
+	authenticator := setupTestAuthenticator(t, secrets...)
+	authenticator.SetAdminCredentials("superadmin", "superpass")
+
+	ctx := context.Background()
+
+	// Admin can access ns-1
+	result1 := authenticator.Authenticate(ctx, &auth.AuthRequest{
+		Username: "superadmin",
+		Password: "superpass",
+		Scope:    "repository:ns-1/image:pull",
+	})
+	assert.NoError(t, result1.Error)
+	assert.True(t, result1.Authenticated)
+	require.Len(t, result1.Access, 1)
+	assert.Equal(t, "ns-1/image", result1.Access[0].Name)
+
+	// Admin can access ns-2
+	result2 := authenticator.Authenticate(ctx, &auth.AuthRequest{
+		Username: "superadmin",
+		Password: "superpass",
+		Scope:    "repository:ns-2/image:push",
+	})
+	assert.NoError(t, result2.Error)
+	assert.True(t, result2.Authenticated)
+	require.Len(t, result2.Access, 1)
+	assert.Equal(t, "ns-2/image", result2.Access[0].Name)
+
+	// Admin can access non-existent namespace (just authorization, no k8s lookup)
+	result3 := authenticator.Authenticate(ctx, &auth.AuthRequest{
+		Username: "superadmin",
+		Password: "superpass",
+		Scope:    "repository:non-existent/image:pull",
+	})
+	assert.NoError(t, result3.Error)
+	assert.True(t, result3.Authenticated)
+	require.Len(t, result3.Access, 1)
+}
+
+// TestAuthenticate_AdminWrongPassword tests admin with wrong password
+func TestAuthenticate_AdminWrongPassword(t *testing.T) {
+	authenticator := setupTestAuthenticator(t)
+	authenticator.SetAdminCredentials("admin", "correct-password")
+
+	ctx := context.Background()
+	result := authenticator.Authenticate(ctx, &auth.AuthRequest{
+		Username: "admin",
+		Password: "wrong-password",
+		Scope:    "repository:any-ns/app:pull",
+	})
+
+	// Should fail because admin password is wrong and "admin" namespace doesn't exist
+	assert.Error(t, result.Error)
+	assert.False(t, result.Authenticated)
+}
+
+// TestAuthenticate_NoAdminConfigured tests when admin is not configured
+func TestAuthenticate_NoAdminConfigured(t *testing.T) {
+	secret := createSecret("team-a", "team-a", "pass")
+	authenticator := setupTestAuthenticator(t, secret)
+	// No admin credentials set
+
+	ctx := context.Background()
+
+	// Regular user works normally
+	result := authenticator.Authenticate(ctx, &auth.AuthRequest{
+		Username: "team-a",
+		Password: "pass",
+		Scope:    "repository:team-a/app:pull",
+	})
+	assert.NoError(t, result.Error)
+	assert.True(t, result.Authenticated)
+
+	// Trying to use "admin" as username fails (no such namespace)
+	result2 := authenticator.Authenticate(ctx, &auth.AuthRequest{
+		Username: "admin",
+		Password: "anything",
+		Scope:    "repository:team-a/app:pull",
+	})
+	assert.Error(t, result2.Error)
+	assert.False(t, result2.Authenticated)
+}

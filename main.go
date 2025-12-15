@@ -31,6 +31,8 @@ type Config struct {
 	LogLevel       string        `env:"RAUTH_LOG_LEVEL"    envDefault:"info"`
 	MockMode       bool          `env:"RAUTH_MOCK_MODE"    envDefault:"false"`
 	MockConfigPath string        `env:"RAUTH_MOCK_CONFIG"`
+	AdminUsername  string        `env:"RAUTH_ADMIN_USERNAME"`
+	AdminPassword  string        `env:"RAUTH_ADMIN_PASSWORD"`
 }
 
 func main() {
@@ -98,6 +100,12 @@ func main() {
 
 	// Create authenticator
 	authenticator := auth.NewAuthenticator(k8sClient, generator, logger)
+
+	// Set admin credentials if configured
+	if cfg.AdminUsername != "" && cfg.AdminPassword != "" {
+		authenticator.SetAdminCredentials(cfg.AdminUsername, cfg.AdminPassword)
+		logger.Info("global admin account configured", "username", cfg.AdminUsername)
+	}
 
 	// Create HTTP handler
 	h := handler.NewHandler(authenticator, logger)

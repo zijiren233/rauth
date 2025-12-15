@@ -141,6 +141,23 @@ spec:
 
 > 兼容性：rauth 同时支持旧的 Opaque 类型 Secret（包含 username/password 字段）
 
+## 全局管理员账号
+
+可以配置一个全局管理员账号，拥有访问所有 namespace 镜像的权限：
+
+```bash
+# 通过环境变量配置
+export RAUTH_ADMIN_USERNAME=admin
+export RAUTH_ADMIN_PASSWORD=your-secure-password
+```
+
+管理员账号特点：
+- 可以 pull/push 任意 namespace 的镜像
+- 不需要在 Kubernetes 中创建对应的 Secret
+- 适用于 CI/CD 系统、运维管理等场景
+
+**注意**：请使用强密码，并妥善保管管理员凭据。
+
 ## Helm Chart 参数
 
 | 参数 | 默认值 | 说明 |
@@ -154,6 +171,8 @@ spec:
 | `config.secretName` | devbox-registry | 凭证 Secret 名称 |
 | `config.tokenExpiry` | 5m | Token 有效期 |
 | `config.logLevel` | info | 日志级别 |
+| `config.adminUsername` | - | 全局管理员用户名 |
+| `config.adminPassword` | - | 全局管理员密码 |
 | `rbac.create` | true | 是否创建 RBAC 资源 |
 | `serviceAccount.create` | true | 是否创建 ServiceAccount |
 | `registry.enabled` | false | 是否部署内置 Registry |

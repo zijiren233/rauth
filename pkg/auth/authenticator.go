@@ -13,11 +13,18 @@ import (
 	"github.com/zijiren233/rauth/pkg/k8s"
 )
 
+// AdminCredentials holds the global admin username and password
+type AdminCredentials struct {
+	Username string
+	Password string
+}
+
 // Authenticator handles authentication and authorization for registry requests
 type Authenticator struct {
 	k8sClient k8s.ClientInterface
 	generator *TokenGenerator
 	logger    *slog.Logger
+	admin     *AdminCredentials // optional global admin account
 }
 
 // NewAuthenticator creates a new authenticator
@@ -30,6 +37,16 @@ func NewAuthenticator(
 		k8sClient: k8sClient,
 		generator: generator,
 		logger:    logger,
+	}
+}
+
+// SetAdminCredentials sets the global admin credentials
+func (a *Authenticator) SetAdminCredentials(username, password string) {
+	if username != "" && password != "" {
+		a.admin = &AdminCredentials{
+			Username: username,
+			Password: password,
+		}
 	}
 }
 
@@ -58,31 +75,41 @@ func (a *Authenticator) Authenticate(ctx context.Context, req *AuthRequest) *Aut
 	// ===========================================
 	// Step 1: Authentication (verify credentials)
 	// ===========================================
-	// Username equals namespace, so we use username to get credentials
-	creds, err := a.k8sClient.GetNamespaceCredentials(ctx, req.Username)
-	if err != nil {
-		a.logger.Warn("authentication failed: namespace not found",
-			"username", req.Username,
-			"error", err)
 
-		result.Error = errors.New("authentication failed: invalid credentials")
+	// Check if this is the global admin account first
+	isAdmin := a.isAdminUser(req.Username, req.Password)
 
-		return result
+	if isAdmin {
+		result.Authenticated = true
+		result.Subject = req.Username
+		a.logger.Info("admin authentication successful", "username", req.Username)
+	} else {
+		// Username equals namespace, so we use username to get credentials
+		creds, err := a.k8sClient.GetNamespaceCredentials(ctx, req.Username)
+		if err != nil {
+			a.logger.Warn("authentication failed: namespace not found",
+				"username", req.Username,
+				"error", err)
+
+			result.Error = errors.New("authentication failed: invalid credentials")
+
+			return result
+		}
+
+		if !a.verifyCredentials(req.Username, req.Password, creds) {
+			a.logger.Warn("authentication failed: invalid password",
+				"username", req.Username)
+
+			result.Error = errors.New("authentication failed: invalid credentials")
+
+			return result
+		}
+
+		result.Authenticated = true
+		result.Subject = req.Username
+
+		a.logger.Info("authentication successful", "username", req.Username)
 	}
-
-	if !a.verifyCredentials(req.Username, req.Password, creds) {
-		a.logger.Warn("authentication failed: invalid password",
-			"username", req.Username)
-
-		result.Error = errors.New("authentication failed: invalid credentials")
-
-		return result
-	}
-
-	result.Authenticated = true
-	result.Subject = req.Username
-
-	a.logger.Info("authentication successful", "username", req.Username)
 
 	// ===========================================
 	// Step 2: Authorization (check scope access)
@@ -102,6 +129,17 @@ func (a *Authenticator) Authenticate(ctx context.Context, req *AuthRequest) *Aut
 			"scope", req.Scope,
 			"error", err)
 		result.Error = fmt.Errorf("invalid scope: %w", err)
+
+		return result
+	}
+
+	// Admin has access to all repositories, skip namespace check
+	if isAdmin {
+		result.Access = []*token.ResourceActions{access}
+		a.logger.Info("admin authorization granted",
+			"username", req.Username,
+			"repository", access.Name,
+			"actions", access.Actions)
 
 		return result
 	}
@@ -131,6 +169,18 @@ func (a *Authenticator) Authenticate(ctx context.Context, req *AuthRequest) *Aut
 		"actions", access.Actions)
 
 	return result
+}
+
+// isAdminUser checks if the provided credentials match the global admin account
+func (a *Authenticator) isAdminUser(username, password string) bool {
+	if a.admin == nil {
+		return false
+	}
+
+	usernameMatch := subtle.ConstantTimeCompare([]byte(username), []byte(a.admin.Username)) == 1
+	passwordMatch := subtle.ConstantTimeCompare([]byte(password), []byte(a.admin.Password)) == 1
+
+	return usernameMatch && passwordMatch
 }
 
 // verifyCredentials verifies username and password against stored credentials

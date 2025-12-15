@@ -143,6 +143,53 @@ test_cross_namespace_pull() {
 }
 
 # ===========================================
+# Admin Test Cases
+# ===========================================
+test_admin_login() {
+    log_info "Test: Admin login should succeed"
+    docker logout localhost:5000 2>/dev/null || true
+    if docker login localhost:5000 -u admin -p admin-secret 2>&1 | grep -q "Succeeded"; then
+        log_pass "Admin login succeeded"
+    else
+        log_fail "Admin login should succeed"
+    fi
+}
+
+test_admin_wrong_password() {
+    log_info "Test: Admin with wrong password should fail"
+    docker logout localhost:5000 2>/dev/null || true
+    if docker login localhost:5000 -u admin -p wrong-password 2>&1 | grep -q "unauthorized\|Error"; then
+        log_pass "Admin wrong password rejected"
+    else
+        log_fail "Admin wrong password should be rejected"
+    fi
+}
+
+test_admin_push_any_namespace() {
+    log_info "Test: Admin push to any namespace should succeed"
+    docker logout localhost:5000 2>/dev/null || true
+    docker login localhost:5000 -u admin -p admin-secret >/dev/null 2>&1
+    docker tag alpine:latest localhost:5000/team-b/admin-pushed:v1 2>/dev/null
+    if docker push localhost:5000/team-b/admin-pushed:v1 2>&1 | grep -q "Pushed\|digest"; then
+        log_pass "Admin push to any namespace succeeded"
+    else
+        log_fail "Admin push to any namespace should succeed"
+    fi
+}
+
+test_admin_pull_any_namespace() {
+    log_info "Test: Admin pull from any namespace should succeed"
+    docker logout localhost:5000 2>/dev/null || true
+    docker login localhost:5000 -u admin -p admin-secret >/dev/null 2>&1
+    docker rmi localhost:5000/team-a/test-image:v1 2>/dev/null || true
+    if docker pull localhost:5000/team-a/test-image:v1 2>&1 | grep -q "Downloaded\|up to date\|Digest"; then
+        log_pass "Admin pull from any namespace succeeded"
+    else
+        log_fail "Admin pull from any namespace should succeed"
+    fi
+}
+
+# ===========================================
 # Cleanup
 # ===========================================
 cleanup() {
@@ -155,6 +202,7 @@ cleanup() {
     docker rmi localhost:5000/team-a/test-image:v1 2>/dev/null || true
     docker rmi localhost:5000/team-b/hacked:v1 2>/dev/null || true
     docker rmi localhost:5000/team-b/private:v1 2>/dev/null || true
+    docker rmi localhost:5000/team-b/admin-pushed:v1 2>/dev/null || true
 
     # Stop and remove containers + volumes
     docker-compose down -v 2>/dev/null || true
@@ -188,6 +236,15 @@ main() {
     test_own_namespace_pull
     test_cross_namespace_push
     test_cross_namespace_pull
+
+    echo ""
+    echo "Running admin tests..."
+    echo ""
+
+    test_admin_login
+    test_admin_wrong_password
+    test_admin_push_any_namespace
+    test_admin_pull_any_namespace
 
     echo ""
     echo "=========================================="
